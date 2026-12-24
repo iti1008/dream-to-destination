@@ -43,6 +43,7 @@ function clean(d) { // 保存・読み込みのデータを、決まった形に
     ...w, id: /^\w{1,40}$/.test(w.id) ? w.id : newId(), place: String(w.place).slice(0, 60), todo: String(w.todo ?? '').slice(0, 200),
     status: STATUS[w.status] ? w.status : 'want', month: YEAR.includes(w.month) ? w.month : null, days: num(w.days), cost: num(w.cost),
     date: /^\d{4}-\d{2}-\d{2}$/.test(w.date) ? w.date : '',
+    months: list(w.months).filter((m) => YEAR.includes(m)), when: String(w.when ?? ''), money: String(w.money ?? ''),
     photo: cleanPhoto(w.photo),
     words: w.words && Array.isArray(w.words.list) ? { key: String(w.words.key), list: w.words.list.filter((x) => typeof x === 'string').slice(0, 4) } : null,
     slides: w.slides && Array.isArray(w.slides.list) ? { key: String(w.slides.key), list: w.slides.list.filter(okPhoto).slice(0, 8) } : null,
@@ -141,11 +142,24 @@ setInterval(() => {
   const id = $('[data-show]')?.dataset.show, w = id && find(id);
   if (w && !paused && !document.hidden && slidesOf(w).length > 1) turn(w, slideNo(w) + 1);
 }, SLIDE_MS);
+const goodMonths = (w) => (w.months ?? []).filter((m) => !S.conditions.avoid.includes(m)).slice(0, 3);
+const isHeld = (w) => !monthOf(w) && w.status !== 'visited' && !!w.days && !!w.cost;
+function heldNote(w) { // 保留の旅行：いつ、いくらあれば叶うか。不足分はここで計算する
+  if (!isHeld(w)) return '';
+  const c = S.conditions, t = totals(S.wishes.filter(inYear)), good = goodMonths(w), lack = [];
+  const money = w.cost - (c.budget - t.cost), leave = leaveFor(w.days) - (c.leave - t.leave);
+  if (c.budget && money > 0) lack.push(`予算があと${yen(Math.ceil(money / 1000) * 1000)}`);
+  if (c.leave && leave > 0) lack.push(`平日の休みがあと${leave}日`);
+  if (c.maxDays && w.days > c.maxDays) lack.push(`1回の旅行の上限をあと${w.days - c.maxDays}日`);
+  const next = !c.budget || !c.leave ? '' : lack.length ? `${esc(c.year)}年の計画に加えるには、${lack.join('、')}必要です。` : `${esc(c.year)}年の残りの予算と休みに収まります。「自分で編集する」で候補の月を選ぶと、計画に入ります。`;
+  return `<dl class="held"><dt>おすすめの時期</dt><dd><b>${good.length ? good.map((m) => `${m}月`).join('・') : '計画を作り直すと表示します'}</b>${w.when && good.length ? `<br>${esc(w.when)}` : ''}</dd><dt>必要な予算の目安</dt><dd><b>約${yen(w.cost)}</b>（${w.days}日間・${w.byHand ? '自分で入力' : 'AIの概算・未確認'}）${w.money ? `<br>${esc(w.money)}` : ''}</dd></dl>${next ? `<p class="small">${next}</p>` : ''}`;
+}
 const whenTag = (w) => {
   if (w.status === 'visited') return '<span class="tag fixed">訪問済み</span>';
   if (w.status === 'booked') return `<span class="tag fixed">確定 ${esc(w.date || (w.month ? `${w.month}月` : '日付未入力'))}</span>`;
   if (w.date) return `<span class="tag date">予定日 ${esc(w.date)}</span>`;
-  return w.month ? `<span class="tag">候補月 ${w.month}月</span>` : '<span class="tag">時期は未定</span>';
+  if (w.month) return `<span class="tag">候補月 ${w.month}月</span>`;
+  return goodMonths(w).length ? `<span class="tag">おすすめ ${goodMonths(w).map((m) => `${m}月`).join('・')}</span>` : '<span class="tag">時期は未定</span>';
 };
 const estimate = (w) => (w.days && w.cost ? `${w.days}日間・概算${yen(w.cost)}（${w.byHand ? '自分で入力' : 'AIの概算・未確認'}）` : '日数と費用は未定');
 const sampleNote = () => (S.sample ? '<div class="note row">いま表示しているのは、お試し用のサンプルです。<button class="mini" data-act="clear-sample">サンプルを消して始める</button></div>' : '');
@@ -190,7 +204,7 @@ function wishes() {
   const ws = sorted();
   return `${sampleNote()}<h1>行きたい場所</h1><p class="small">順番は「上へ」「下へ」で変えられます。</p><div class="row" style="margin:1rem 0 1.6rem">${ws.length ? aiButton(ws.some((w) => w.reason) ? '計画を作り直す' : 'AIに順番と時期を考えてもらう') : ''}<a class="btn" href="#setup">条件の変更・まとめて追加</a></div>
   <form id="add" class="panel" style="margin-bottom:1.8rem"><div class="fields" style="margin-top:0"><div><label for="place">国・都市</label><input id="place" name="place" maxlength="60" required></div><div><label for="todo">やりたいこと</label><input id="todo" name="todo" maxlength="200"></div></div><button>追加する</button></form>
-  ${ws.length ? `<div class="grid">${ws.map((w, i) => card(w, `${w.reason ? `<p><b>${i + 1}位の理由</b>　${esc(w.reason)}</p>` : ''}${w.holdReason ? `<p class="small">保留：${esc(w.holdReason)}</p>` : ''}<div class="row end"><button class="mini" data-act="up" data-id="${w.id}" ${i ? '' : 'disabled'}>上へ</button><button class="mini" data-act="down" data-id="${w.id}" ${i < ws.length - 1 ? '' : 'disabled'}>下へ</button><a class="btn mini" href="#trip/${w.id}">詳細・編集</a></div>`)).join('')}</div>` : '<p>まだ登録がありません。上の欄から1か所入れてみてください。</p>'}`;
+  ${ws.length ? `<div class="grid">${ws.map((w, i) => card(w, `${w.reason ? `<p><b>${i + 1}位の理由</b>　${esc(w.reason)}</p>` : ''}${heldNote(w)}<div class="row end"><button class="mini" data-act="up" data-id="${w.id}" ${i ? '' : 'disabled'}>上へ</button><button class="mini" data-act="down" data-id="${w.id}" ${i < ws.length - 1 ? '' : 'disabled'}>下へ</button><a class="btn mini" href="#trip/${w.id}">詳細・編集</a></div>`)).join('')}</div>` : '<p>まだ登録がありません。上の欄から1か所入れてみてください。</p>'}`;
 }
 
 const meter = (label, now, max, fmt) => `<div><b>${label}</b>　${fmt(now)} / ${max ? fmt(max) : '未入力'}<div class="meter ${max && now > max ? 'over' : ''}"><i style="width:${max ? Math.min(100, (now / max) * 100) : 0}%"></i></div>${max && now > max ? '<span class="small">上限を超えています。日数か費用を見直してください。</span>' : ''}</div>`;
@@ -198,7 +212,7 @@ function calendar() {
   const on = S.wishes.filter(inYear), off = sorted().filter((w) => !inYear(w)), t = totals(on);
   return `${sampleNote()}<h1>${esc(S.conditions.year)}年の旅</h1><section class="panel" style="margin-top:1rem"><div class="fields" style="margin:0">${meter('費用の合計', t.cost, S.conditions.budget, yen)}${meter('平日の休み', t.leave, S.conditions.leave, (n) => `${n}日`)}</div><p class="small">費用にはAIの概算（未確認）を含みます。休みは土日を最大限に使った場合の目安で、祝日は数えていません。</p>${S.wishes.length ? aiButton(S.wishes.some((w) => w.reason) ? '計画を作り直す' : '年間計画を作る') : '<a class="btn main" href="#setup">行きたい場所を登録する</a>'}</section>
   <section class="year">${YEAR.map((m) => { const ws = on.filter((w) => monthOf(w) === m); return `<div class="month ${ws.length ? 'on' : ''}"><b>${m}月</b>${ws.map((w) => card(w, `<p class="small">${estimate(w)}</p>`)).join('')}</div>`; }).join('')}</section>
-  ${off.length ? `<section><h2>保留・翌年以降の候補</h2><div class="grid">${off.map((w) => card(w, `<p class="small">${w.holdReason ? `理由：${esc(w.holdReason)}` : 'まだ時期を決めていません'}</p><p class="small">${estimate(w)}</p>`)).join('')}</div></section>` : ''}`;
+  ${off.length ? `<section><h2>次にかなえたい旅（保留・翌年以降）</h2><div class="grid">${off.map((w) => card(w, heldNote(w) || `<p class="small">${w.date ? '' : 'まだ時期を決めていません。'}${estimate(w)}</p>`)).join('')}</div></section>` : ''}`;
 }
 
 let searching = false, stopped = false, wordsOff = false, looking = '';
@@ -258,7 +272,7 @@ function trip(id) {
   if (!w) return '<h1>この旅行は見つかりません</h1><p><a href="#wishes">行きたい場所に戻る</a></p>';
   const d = w.detail;
   return `${sampleNote()}${hero(w, `<div class="row">${whenTag(w)}</div><h1>${esc(w.catch || w.place)}</h1><p>${esc(w.place)}　${estimate(w)}</p>`)}
-  ${w.reason ? `<section><h2>この時期・順番をすすめる理由</h2><p>${esc(w.reason)}</p>${w.holdReason ? `<p class="small">保留の理由：${esc(w.holdReason)}</p>` : ''}</section>` : ''}
+  ${w.reason ? `<section><h2>この時期・順番をすすめる理由</h2><p>${esc(w.reason)}</p></section>` : ''}${isHeld(w) ? `<section class="panel"><h2>この旅をかなえるには</h2>${heldNote(w)}</section>` : ''}
   <section class="panel"><h2>${d ? '旅の内容を作り直す' : '旅の内容を作る'}</h2><label for="request">要望（任意）</label><input id="request" maxlength="200" placeholder="例：移動を減らして、カフェの時間を長めに"><div class="row" style="margin-top:.8rem"><button class="main" data-act="detail" data-id="${w.id}" ${busy ? 'disabled' : ''}>${busy === w.id ? '旅の内容を考えています（30秒ほど）' : d ? 'この要望で作り直す' : 'おすすめと日程を作る'}</button></div></section>
   ${d ? `<div class="note">ここから下はAIの提案で、最新情報ではありません（情報源：AIの知識・未確認）。営業時間、交通、入国条件は公式サイトで確かめてください。</div>
   <section><h2>おすすめ</h2><div class="grid">${d.spots.map((s) => spot(s)).join('')}</div></section>
@@ -320,7 +334,7 @@ function makePlan() {
       const w = find(x.wishId);
       if (!w) continue;
       const changed = w.days !== x.days;
-      Object.assign(w, { priority: x.priority, month: x.month, days: x.days, cost: x.cost, reason: x.reason, catch: x.catch, holdReason: x.holdReason, status: x.month ? 'plan' : 'want', byHand: false });
+      Object.assign(w, { priority: x.priority, month: x.month, days: x.days, cost: x.cost, reason: x.reason, catch: x.catch, months: x.months, when: x.when ?? '', money: x.money ?? '', holdReason: x.holdReason, status: x.month ? 'plan' : 'want', byHand: false });
       if (changed) w.detail = null; // 日数が変わると、前の日程は合わなくなる
     }
     location.hash = 'calendar';
@@ -402,6 +416,8 @@ document.addEventListener('submit', (e) => {
     const w = find(e.target.dataset.id), days = Number(v('days')) || '', cost = v('cost') ? Math.round(Number(v('cost')) * 10000) : '';
     if (!v('place')) return say('国・都市を入れてください', true);
     if (v('place') !== w.place) Object.assign(w, { reason: '', catch: '', detail: null }); // 前の行き先の提案を残さない
+    if (v('place') !== w.place || v('todo') !== w.todo) Object.assign(w, { months: [], when: '', money: '' }); // 時期と費用の説明は、やりたいことに合わせたものなので消す
+    if (cost !== w.cost || days !== w.days) w.money = '';
     if (days !== w.days) w.detail = null;
     if (cost !== w.cost || days !== w.days) w.byHand = true;
     const month = Number(v('month')) || null;

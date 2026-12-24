@@ -43,6 +43,7 @@ fieldset{border:0;padding:0;margin:1.2rem 0}legend{font-size:.9rem;font-weight:6
 .month{border-top:2px solid var(--line);padding-top:.5rem;min-height:6.5rem}.month.on{border-color:var(--terra)}.month>b{font:600 1.15rem var(--serif)}.month .card{margin-top:.4rem}
 .month .card .pic img,.month .card .pic svg{height:120px}
 .meter{height:8px;background:var(--line);border-radius:9px;overflow:hidden;margin:.3rem 0}.meter i{display:block;height:100%;background:var(--green)}.meter.over i{background:var(--terra)}
+dl.held{margin:.2rem 0 0;font-size:.92rem}.held dt{color:var(--sub);font-size:.82rem}.held dd{margin:0 0 .5rem}.held b{font-family:var(--serif);font-size:1.1rem;color:var(--terra)}
 .course{list-style:none;margin:0;padding:0}.course li{display:grid;grid-template-columns:4.6rem 1fr;gap:.8rem;padding:.9rem 0;border-top:1px solid var(--line)}.course b{font-family:var(--serif);color:var(--terra)}
 .checks{list-style:none;margin:0;padding:0}.checks label{display:flex;gap:.8rem;align-items:center;font-weight:400;min-height:44px;border-top:1px solid var(--line);padding:.5rem 0;margin:0}.checks input{width:22px;height:22px;flex:none;accent-color:var(--green)}.checks input:checked+span:not(.keep){color:var(--sub);text-decoration:line-through}
 #notice{position:fixed;left:50%;bottom:1.2rem;transform:translateX(-50%);width:min(92vw,560px);background:var(--ink);color:#fff;padding:.8rem 1.1rem;border-radius:6px;z-index:9}
