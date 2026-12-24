@@ -1,5 +1,5 @@
 import { PHOTOS, PLACES } from './photos.js';
-import { findPhotos, findByName, Busy } from './photo-search.js';
+import { findPhotos, findByName, findLinks, webUrl, Busy } from './photo-search.js';
 
 // AIの窓口。公開したら、2つ目のアドレスを入れる
 const API = ['localhost', '127.0.0.1'].includes(location.hostname) ? 'http://localhost:8787' : 'https://dream-to-destination-ai.kyou-no-ippo-line.workers.dev';
@@ -47,6 +47,7 @@ function clean(d) { // 保存・読み込みのデータを、決まった形に
     photo: cleanPhoto(w.photo),
     words: w.words && Array.isArray(w.words.list) ? { key: String(w.words.key), list: w.words.list.filter((x) => typeof x === 'string').slice(0, 4) } : null,
     slides: w.slides && Array.isArray(w.slides.list) ? { key: String(w.slides.key), list: w.slides.list.filter(okPhoto).slice(0, 8) } : null,
+    links: w.links && Array.isArray(w.links.list) ? { key: String(w.links.key), list: w.links.list.filter((x) => x && webUrl(x.url)).slice(0, 4) } : null,
     off: list(w.off).filter((x) => https(x, 'commons.wikimedia.org')).slice(0, 60),
     detail: w.detail ? { spots: list(w.detail.spots), days: list(w.detail.days), tasks: list(w.detail.tasks) } : null,
   }));
@@ -152,7 +153,7 @@ function heldNote(w) { // 保留の旅行：いつ、いくらあれば叶うか
   if (c.leave && leave > 0) lack.push(`平日の休みがあと${leave}日`);
   if (c.maxDays && w.days > c.maxDays) lack.push(`1回の旅行の上限をあと${w.days - c.maxDays}日`);
   const next = !c.budget || !c.leave ? '' : lack.length ? `${esc(c.year)}年の計画に加えるには、${lack.join('、')}必要です。` : `${esc(c.year)}年の残りの予算と休みに収まります。「自分で編集する」で候補の月を選ぶと、計画に入ります。`;
-  return `<dl class="held"><dt>おすすめの時期</dt><dd><b>${good.length ? good.map((m) => `${m}月`).join('・') : '計画を作り直すと表示します'}</b>${w.when && good.length ? `<br>${esc(w.when)}` : ''}</dd><dt>必要な予算の目安</dt><dd><b>約${yen(w.cost)}</b>（${w.days}日間・${w.byHand ? '自分で入力' : 'AIの概算・未確認'}）${w.money ? `<br>${esc(w.money)}` : ''}</dd></dl>${next ? `<p class="small">${next}</p>` : ''}`;
+  return `<dl class="held"><dt>おすすめの時期</dt><dd><b>${good.length ? good.map((m) => `${m}月`).join('・') : '計画を作り直すと表示します'}</b>${w.when && good.length ? `<br>${esc(w.when)}` : ''}</dd><dt>必要な予算の目安</dt><dd><b>約${yen(w.cost)}</b>（${w.days}日間${w.byHand ? '・自分で入力' : ''}）${w.money ? `<br>${esc(w.money)}` : ''}</dd></dl>${next ? `<p class="small">${next}</p>` : ''}`;
 }
 const whenTag = (w) => {
   if (w.status === 'visited') return '<span class="tag fixed">訪問済み</span>';
@@ -161,9 +162,16 @@ const whenTag = (w) => {
   if (w.month) return `<span class="tag">候補月 ${w.month}月</span>`;
   return goodMonths(w).length ? `<span class="tag">おすすめ ${goodMonths(w).map((m) => `${m}月`).join('・')}</span>` : '<span class="tag">時期は未定</span>';
 };
-const estimate = (w) => (w.days && w.cost ? `${w.days}日間・概算${yen(w.cost)}（${w.byHand ? '自分で入力' : 'AIの概算・未確認'}）` : '日数と費用は未定');
+const COST_NOTE = '<p class="small">※費用はAIによる目安です。時期や予定によって、大きく変わることがあります。</p>';
+const estimate = (w) => (w.days && w.cost ? `${w.days}日間・約${yen(w.cost)}${w.byHand ? '（自分で入力）' : ''}` : '日数と費用は未定');
 const sampleNote = () => (S.sample ? '<div class="note row">いま表示しているのは、お試し用のサンプルです。<button class="mini" data-act="clear-sample">サンプルを消して始める</button></div>' : '');
 const aiButton = (label) => `<button class="main" data-act="plan" ${busy ? 'disabled' : ''}>${busy === 'plan' ? '計画を考えています（30秒ほど）' : label}</button>`;
+
+function linkList(w) { // やりたいことに出てくる場所の公式サイトなど
+  const list = w.links?.key === keyOf(w) ? w.links.list : [];
+  return list.length ? `<ul class="links">${list.map((x) => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.name)}</a> <span class="small">${x.official ? `公式サイト・${esc(new URL(x.url).hostname.replace(/^www\./, ''))}` : 'Wikipedia'}</span></li>`).join('')}</ul>` : '';
+}
+const linkBox = (w) => (linkList(w) ? `<section class="panel"><h2>もっとワクワクするリンク</h2>${linkList(w)}</section>` : '');
 
 function card(w, extra = '') {
   return `<article class="card">${pic(w)}<div class="in"><div class="row">${whenTag(w)}</div><h3><a href="#trip/${w.id}">${esc(w.place)}</a></h3>
@@ -185,7 +193,7 @@ function home() {
   ${spots.length ? `<section><h2>好みに合いそうな体験</h2><p class="small">AIの提案です。実在や営業状況は、地図で確かめてください。</p><div class="grid">${spots.map(spot).join('')}</div></section>` : ''}`;
 }
 
-const spot = (s) => `<article class="panel"><span class="tag">${KINDS[s.kind] ?? ''}</span><h3>${esc(s.name)}</h3>${s.w ? `<p class="small">${esc(s.w.place)}</p>` : ''}<p>${esc(s.why)}</p><p class="small">所要時間の目安：${esc(s.time || '未確認')}</p><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.search || s.name)}" target="_blank" rel="noopener">地図で探す</a></article>`;
+const spot = (s) => `<article class="panel"><span class="tag">${KINDS[s.kind] ?? ''}</span><h3>${esc(s.name)}</h3>${s.w ? `<p class="small">${esc(s.w.place)}</p>` : ''}<p>${esc(s.why)}</p><p class="small">所要時間の目安：${esc(s.time || '現地で確認')}</p><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.search || s.name)}" target="_blank" rel="noopener">地図で探す</a></article>`;
 
 const chips = (name, items, on, label = (x) => x) => `<div class="chips">${items.map((x) => `<label><input type="checkbox" name="${name}" value="${x}" ${on.includes(x) ? 'checked' : ''}><span>${label(x)}</span></label>`).join('')}</div>`;
 function setup() {
@@ -202,15 +210,15 @@ function setup() {
 
 function wishes() {
   const ws = sorted();
-  return `${sampleNote()}<h1>行きたい場所</h1><p class="small">順番は「上へ」「下へ」で変えられます。</p><div class="row" style="margin:1rem 0 1.6rem">${ws.length ? aiButton(ws.some((w) => w.reason) ? '計画を作り直す' : 'AIに順番と時期を考えてもらう') : ''}<a class="btn" href="#setup">条件の変更・まとめて追加</a></div>
+  return `${sampleNote()}<h1>行きたい場所</h1><p class="small">順番は「上へ」「下へ」で変えられます。</p>${ws.some((w) => w.cost && !w.byHand) ? COST_NOTE : ''}<div class="row" style="margin:1rem 0 1.6rem">${ws.length ? aiButton(ws.some((w) => w.reason) ? '計画を作り直す' : 'AIに順番と時期を考えてもらう') : ''}<a class="btn" href="#setup">条件の変更・まとめて追加</a></div>
   <form id="add" class="panel" style="margin-bottom:1.8rem"><div class="fields" style="margin-top:0"><div><label for="place">国・都市</label><input id="place" name="place" maxlength="60" required></div><div><label for="todo">やりたいこと</label><input id="todo" name="todo" maxlength="200"></div></div><button>追加する</button></form>
-  ${ws.length ? `<div class="grid">${ws.map((w, i) => card(w, `${w.reason ? `<p><b>${i + 1}位の理由</b>　${esc(w.reason)}</p>` : ''}${heldNote(w)}<div class="row end"><button class="mini" data-act="up" data-id="${w.id}" ${i ? '' : 'disabled'}>上へ</button><button class="mini" data-act="down" data-id="${w.id}" ${i < ws.length - 1 ? '' : 'disabled'}>下へ</button><a class="btn mini" href="#trip/${w.id}">詳細・編集</a></div>`)).join('')}</div>` : '<p>まだ登録がありません。上の欄から1か所入れてみてください。</p>'}`;
+  ${ws.length ? `<div class="grid">${ws.map((w, i) => card(w, `${w.reason ? `<p><b>${i + 1}位の理由</b>　${esc(w.reason)}</p>` : ''}${heldNote(w)}<div data-links="${w.id}">${linkList(w)}</div><div class="row end"><button class="mini" data-act="up" data-id="${w.id}" ${i ? '' : 'disabled'}>上へ</button><button class="mini" data-act="down" data-id="${w.id}" ${i < ws.length - 1 ? '' : 'disabled'}>下へ</button><a class="btn mini" href="#trip/${w.id}">詳細・編集</a></div>`)).join('')}</div>` : '<p>まだ登録がありません。上の欄から1か所入れてみてください。</p>'}`;
 }
 
 const meter = (label, now, max, fmt) => `<div><b>${label}</b>　${fmt(now)} / ${max ? fmt(max) : '未入力'}<div class="meter ${max && now > max ? 'over' : ''}"><i style="width:${max ? Math.min(100, (now / max) * 100) : 0}%"></i></div>${max && now > max ? '<span class="small">上限を超えています。日数か費用を見直してください。</span>' : ''}</div>`;
 function calendar() {
   const on = S.wishes.filter(inYear), off = sorted().filter((w) => !inYear(w)), t = totals(on);
-  return `${sampleNote()}<h1>${esc(S.conditions.year)}年の旅</h1><section class="panel" style="margin-top:1rem"><div class="fields" style="margin:0">${meter('費用の合計', t.cost, S.conditions.budget, yen)}${meter('平日の休み', t.leave, S.conditions.leave, (n) => `${n}日`)}</div><p class="small">費用にはAIの概算（未確認）を含みます。休みは土日を最大限に使った場合の目安で、祝日は数えていません。</p>${S.wishes.length ? aiButton(S.wishes.some((w) => w.reason) ? '計画を作り直す' : '年間計画を作る') : '<a class="btn main" href="#setup">行きたい場所を登録する</a>'}</section>
+  return `${sampleNote()}<h1>${esc(S.conditions.year)}年の旅</h1><section class="panel" style="margin-top:1rem"><div class="fields" style="margin:0">${meter('費用の合計', t.cost, S.conditions.budget, yen)}${meter('平日の休み', t.leave, S.conditions.leave, (n) => `${n}日`)}</div>${COST_NOTE}<p class="small">※休みは土日を最大限に使った場合の目安で、祝日は数えていません。</p>${S.wishes.length ? aiButton(S.wishes.some((w) => w.reason) ? '計画を作り直す' : '年間計画を作る') : '<a class="btn main" href="#setup">行きたい場所を登録する</a>'}</section>
   <section class="year">${YEAR.map((m) => { const ws = on.filter((w) => monthOf(w) === m); return `<div class="month ${ws.length ? 'on' : ''}"><b>${m}月</b>${ws.map((w) => card(w, `<p class="small">${estimate(w)}</p>`)).join('')}</div>`; }).join('')}</section>
   ${off.length ? `<section><h2>次にかなえたい旅（保留・翌年以降）</h2><div class="grid">${off.map((w) => card(w, heldNote(w) || `<p class="small">${w.date ? '' : 'まだ時期を決めていません。'}${estimate(w)}</p>`)).join('')}</div></section>` : ''}`;
 }
@@ -222,6 +230,18 @@ function showPhoto(w) { // 入力中の内容を消さないよう、写真の�
 }
 const needsWords = (w) => w.todo && w.words?.key !== keyOf(w);
 const needsSlides = (w) => w.todo && w.words?.key === keyOf(w) && w.slides?.key !== keyOf(w);
+const linkFailed = new Set();
+const needsLinks = (w) => w.todo && w.words?.key === keyOf(w) && w.links?.key !== keyOf(w) && !linkFailed.has(keyOf(w));
+async function getLinks(w) {
+  const { id } = w, key = keyOf(w);
+  let list;
+  try { list = await findLinks(w.words.list); } catch (e) { if (e instanceof Busy) throw e; linkFailed.add(key); return; } // 写真探しは続ける
+  const now = find(id);
+  if (!now || keyOf(now) !== key) return;
+  now.links = { key, list }; save();
+  document.querySelectorAll(`[data-links="${id}"]`).forEach((x) => { x.innerHTML = linkList(now); });
+  document.querySelectorAll(`[data-linkbox="${id}"]`).forEach((x) => { x.innerHTML = linkBox(now); });
+}
 async function getWords() { // まとめて1回だけAIに頼む。失敗しても、ほかの機能は止めない
   const ws = S.wishes.filter(needsWords).slice(0, 12);
   if (!ws.length || wordsOff || !S.pass || !API) return false;
@@ -249,11 +269,11 @@ async function searchPhotos() {
   try {
     while (!stopped && S.auto) {
       const open = $('[data-show]')?.dataset.show, order = [...S.wishes].sort((a, b) => (b.id === open) - (a.id === open)); // 見ている旅行を先に
-      const w = order.find((x) => needsPhoto(x) && !x.failed), s = order.find((x) => needsSlides(x) && !x.failed);
+      const w = order.find((x) => needsPhoto(x) && !x.failed), s = order.find((x) => (needsLinks(x) || needsSlides(x)) && !x.failed);
       if (!w && !s) { if (await getWords()) continue; break; }
       const target = w ?? s, { id, place } = target;
       try {
-        if (!w) { await getSlides(s); continue; }
+        if (!w) { await (needsLinks(s) ? getLinks(s) : getSlides(s)); continue; }
         const list = await findPhotos(place);
         const now = find(id);
         if (now?.place === place) { now.photo = { place, list, n: 0 }; save(); showPhoto(now); }
@@ -271,10 +291,11 @@ function trip(id) {
   const w = find(id);
   if (!w) return '<h1>この旅行は見つかりません</h1><p><a href="#wishes">行きたい場所に戻る</a></p>';
   const d = w.detail;
-  return `${sampleNote()}${hero(w, `<div class="row">${whenTag(w)}</div><h1>${esc(w.catch || w.place)}</h1><p>${esc(w.place)}　${estimate(w)}</p>`)}
+  return `${sampleNote()}${hero(w, `<div class="row">${whenTag(w)}</div><h1>${esc(w.catch || w.place)}</h1><p>${esc(w.place)}　${estimate(w)}</p>`)}${w.cost && !w.byHand ? COST_NOTE : ''}
   ${w.reason ? `<section><h2>この時期・順番をすすめる理由</h2><p>${esc(w.reason)}</p></section>` : ''}${isHeld(w) ? `<section class="panel"><h2>この旅をかなえるには</h2>${heldNote(w)}</section>` : ''}
+  <div data-linkbox="${w.id}">${linkBox(w)}</div>
   <section class="panel"><h2>${d ? '旅の内容を作り直す' : '旅の内容を作る'}</h2><label for="request">要望（任意）</label><input id="request" maxlength="200" placeholder="例：移動を減らして、カフェの時間を長めに"><div class="row" style="margin-top:.8rem"><button class="main" data-act="detail" data-id="${w.id}" ${busy ? 'disabled' : ''}>${busy === w.id ? '旅の内容を考えています（30秒ほど）' : d ? 'この要望で作り直す' : 'おすすめと日程を作る'}</button></div></section>
-  ${d ? `<div class="note">ここから下はAIの提案で、最新情報ではありません（情報源：AIの知識・未確認）。営業時間、交通、入国条件は公式サイトで確かめてください。</div>
+  ${d ? `<div class="note">ここから下はAIの提案です。営業時間や交通、入国条件は変わることがあるので、行く前に公式サイトで確かめてください。</div>
   <section><h2>おすすめ</h2><div class="grid">${d.spots.map((s) => spot(s)).join('')}</div></section>
   <section><h2>日ごとのモデルコース</h2><ol class="course">${d.days.map((x, i) => `<li><b>${i + 1}日目</b><div><h3>${esc(x.title)}</h3><p>${esc(x.text)}</p></div></li>`).join('')}</ol></section>
   <section><h2>準備リスト</h2><ul class="checks">${d.tasks.map((x, i) => `<li><label><input type="checkbox" data-task="${i}" data-id="${w.id}" ${x.done ? 'checked' : ''}><span>${esc(x.title)}<br><small>${esc(x.when)}</small></span></label></li>`).join('')}</ul></section>` : ''}
@@ -288,7 +309,7 @@ function trip(id) {
 
 function settings() {
   return `<h1>設定</h1><section class="panel" style="margin-top:1rem"><h2>AIを使うための合言葉</h2><form id="pass"><label for="passphrase">アプリを渡してくれた人から聞いた合言葉</label><input id="passphrase" name="pass" type="password" autocomplete="off" value="${esc(S.pass)}"><p><button class="main">保存する</button></p></form></section>
-  <section class="panel"><h2>データの保存</h2><p>登録した内容は、このブラウザの中だけに保存されます。別の端末へ移す時は、書き出したファイルを読み込んでください。</p><p>AIに頼む時だけ、旅の条件と行きたい場所をCloudflareのAIに送ります。名前や連絡先は書かないでください。</p><p class="checks"><label for="auto"><input id="auto" type="checkbox" ${S.auto ? 'checked' : ''}><span class="keep">写真を自動で探す（お試し）。「国・都市」に書いた文字と、「やりたいこと」からAIが選んだ言葉を、WikipediaとWikimedia Commonsに送ります</span></label></p><div class="row"><button data-act="export">書き出す</button><label class="btn" for="file" style="margin:0">読み込む</label><input id="file" type="file" accept="application/json" style="position:absolute;width:1px;min-height:0;height:1px;opacity:0;padding:0"><button class="warn" data-act="wipe">全データを削除</button></div></section>
+  <section class="panel"><h2>データの保存</h2><p>登録した内容は、このブラウザの中だけに保存されます。別の端末へ移す時は、書き出したファイルを読み込んでください。</p><p>AIに頼む時だけ、旅の条件と行きたい場所をCloudflareのAIに送ります。名前や連絡先は書かないでください。</p><p class="checks"><label for="auto"><input id="auto" type="checkbox" ${S.auto ? 'checked' : ''}><span class="keep">写真と関連リンクを自動で探す（お試し）。「国・都市」に書いた文字と、「やりたいこと」からAIが選んだ言葉を、Wikipedia・Wikimedia Commons・Wikidataに送ります</span></label></p><div class="row"><button data-act="export">書き出す</button><label class="btn" for="file" style="margin:0">読み込む</label><input id="file" type="file" accept="application/json" style="position:absolute;width:1px;min-height:0;height:1px;opacity:0;padding:0"><button class="warn" data-act="wipe">全データを削除</button></div></section>
   <section><h2>写真の出典</h2><p class="small">すべてWikimedia Commonsの写真です。大きさを縮小し、画面に合わせて端を切り取って表示しています。</p><details><summary>${Object.keys(PHOTOS).length}枚の出典を見る</summary><ul class="small">${Object.values(PHOTOS).map((p) => `<li><a href="${esc(p.page)}" target="_blank" rel="noopener">${esc(p.title)}</a>：${esc(p.author)}／${p.licenseUrl ? `<a href="${esc(p.licenseUrl)}" target="_blank" rel="noopener">${esc(p.license)}</a>` : esc(p.license)}</li>`).join('')}</ul></details></section>`;
 }
 
@@ -390,7 +411,7 @@ document.addEventListener('error', (e) => { // 写真が読めない時は、イ
 document.addEventListener('change', async (e) => {
   const t = e.target;
   if (t.dataset.task) { find(t.dataset.id).detail.tasks[t.dataset.task].done = t.checked; save(); }
-  if (t.id === 'auto') { S.auto = t.checked; if (save()) say(t.checked ? '写真を自動で探します' : '写真を自動で探すのをやめました'); searchPhotos(); }
+  if (t.id === 'auto') { S.auto = t.checked; if (save()) say(t.checked ? '写真とリンクを自動で探します' : '自動で探すのをやめました'); searchPhotos(); }
   if (t.id === 'file' && t.files[0]) {
     try {
       const d = clean(JSON.parse(await t.files[0].text()));

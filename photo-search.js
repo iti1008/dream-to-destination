@@ -9,7 +9,7 @@ const GAP = 1200; // 相手に負担をかけないよう、1件ずつ間隔を�
 let last = 0;
 export class Busy extends Error {}
 
-async function api(host, params, get, again = true) {
+async function api(host, params, get, again = true, pick = (d) => d.query?.pages ?? []) {
   const wait = last + GAP - Date.now();
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   last = Date.now();
@@ -20,10 +20,10 @@ async function api(host, params, get, again = true) {
   const data = await res.json();
   if (/too-busy/.test(data.error?.code) && again) { // 検索側の一時的な混雑は、1回だけ待ってやり直す
     await new Promise((r) => setTimeout(r, 8000));
-    return api(host, params, get, false);
+    return api(host, params, get, false, pick);
   }
   if (data.error) throw /busy|ratelimited|maxlag/.test(data.error.code) ? new Busy('混み合っています') : new Error(data.error.code);
-  return data.query?.pages ?? [];
+  return pick(data);
 }
 const INFO = { prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: '1280', iiextmetadatafilter: 'LicenseShortName|LicenseUrl|Artist' };
 const plain = (v) => String(v ?? '').replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&(quot|#0?39|lt|gt|nbsp|#160);/g, ' ').replace(/\s+/g, ' ').trim();
@@ -77,3 +77,23 @@ export async function findPhotos(place, get = (...a) => fetch(...a)) {
   }
   return [];
 }
+
+// 名前から公式サイトを探す。URLはAIに書かせず、Wikidataに登録されたものだけを使う
+export async function findLinks(names, get = (...a) => fetch(...a)) {
+  if (!names.length) return [];
+  const pages = await api('en.wikipedia.org', { titles: names.join('|'), prop: 'pageprops', ppprop: 'wikibase_item|disambiguation' }, get);
+  const ids = [...new Set(pages.filter((p) => p.pageprops?.wikibase_item && !('disambiguation' in p.pageprops)).map((p) => p.pageprops.wikibase_item))];
+  if (!ids.length) return [];
+  const entities = await api('www.wikidata.org', { action: 'wbgetentities', redirects: 'yes', ids: ids.join('|'), props: 'claims|labels|sitelinks', languages: 'ja|en', sitefilter: 'jawiki' }, get, true, (d) => d.entities ?? {});
+  return ids.map((id) => {
+    const e = entities[id], name = e?.labels?.ja?.value ?? e?.labels?.en?.value;
+    const sites = (e?.claims?.P856 ?? []).filter((c) => c.rank !== 'deprecated' && !c.qualifiers?.P582 && webUrl(c.mainsnak?.datavalue?.value)); // P856=公式サイト、P582=終了した日
+    const japanese = (c) => c.qualifiers?.P407?.some((q) => q.datavalue?.value?.id === 'Q5287');
+    const site = sites.find(japanese) ?? sites.find((c) => c.rank === 'preferred') ?? sites[0];
+    if (!name) return null;
+    if (site) return { name, url: site.mainsnak.datavalue.value, official: true };
+    const title = e.sitelinks?.jawiki?.title;
+    return title ? { name, url: `https://ja.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`, official: false } : null;
+  }).filter(Boolean);
+}
+export function webUrl(u) { try { return ['https:', 'http:'].includes(new URL(u).protocol); } catch { return false; } }
