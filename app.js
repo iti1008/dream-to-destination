@@ -63,7 +63,10 @@ const find = (id) => S.wishes.find((w) => w.id === id);
 function photosFor(place) {
   // 「タイ」が「タイムズスクエア」に当たるなどの誤りを防ぐため、語の区切りを見る
   const parts = place.split(/[\s・、,／/（）()]+/);
-  return PLACES.find((p) => p.words.some((x) => parts.includes(x) || (x.length > 2 && place.includes(x))))?.ids ?? [];
+  // 「インドネシア」に「インド」が当たらないよう、いちばん長く一致した名前を選ぶ
+  let best = null, size = 0;
+  for (const p of PLACES) for (const x of p.words) if (x.length > size && (parts.includes(x) || (x.length > 2 && place.includes(x)))) { best = p; size = x.length; }
+  return best?.ids ?? [];
 }
 function pic(place, n = 0) {
   const ids = photosFor(place);
@@ -72,7 +75,7 @@ function pic(place, n = 0) {
     return `<div class="pic"><svg viewBox="0 0 400 240" preserveAspectRatio="xMidYMid slice" role="img" aria-label="${esc(place)}のイラスト"><rect width="400" height="240" fill="hsl(${hue - 80} 55% 86%)"/><circle cx="300" cy="70" r="30" fill="#e9a06f"/><path d="M0 170 90 90l70 60 80-90 160 120v60H0z" fill="hsl(${hue} 24% 58%)"/><path d="M0 200q110-50 210-10t190-20v70H0z" fill="hsl(${hue} 30% 38%)"/></svg><span class="credit">イラスト（写真は未登録）</span></div>`;
   }
   const id = ids[n % ids.length], p = PHOTOS[id];
-  return `<div class="pic"><img src="img/${id}.jpg" alt="${esc(p.title)}"><a class="credit" href="${esc(p.page)}" target="_blank" rel="noopener">${esc(p.title)}｜${esc(p.author)}｜${esc(p.license)}</a></div>`;
+  return `<div class="pic"><img src="img/${id}.jpg" loading="lazy" alt="${esc(p.title)}"><a class="credit" href="${esc(p.page)}" target="_blank" rel="noopener">${esc(p.title)}｜${esc(p.author)}｜${esc(p.license)}</a></div>`;
 }
 const whenTag = (w) => {
   if (w.status === 'visited') return '<span class="tag fixed">訪問済み</span>';
@@ -156,7 +159,7 @@ function trip(id) {
 function settings() {
   return `<h1>設定</h1><section class="panel" style="margin-top:1rem"><h2>AIを使うための合言葉</h2><form id="pass"><label for="passphrase">アプリを渡してくれた人から聞いた合言葉</label><input id="passphrase" name="pass" type="password" autocomplete="off" value="${esc(S.pass)}"><p><button class="main">保存する</button></p></form></section>
   <section class="panel"><h2>データの保存</h2><p>登録した内容は、このブラウザの中だけに保存されます。別の端末へ移す時は、書き出したファイルを読み込んでください。</p><p>AIに頼む時だけ、旅の条件と行きたい場所をCloudflareのAIに送ります。名前や連絡先は書かないでください。</p><div class="row"><button data-act="export">書き出す</button><label class="btn" for="file" style="margin:0">読み込む</label><input id="file" type="file" accept="application/json" style="position:absolute;width:1px;min-height:0;height:1px;opacity:0;padding:0"><button class="warn" data-act="wipe">全データを削除</button></div></section>
-  <section><h2>写真の出典</h2><p class="small">すべてWikimedia Commonsの写真です。大きさを縮小し、画面に合わせて端を切り取って表示しています。</p><ul class="small">${Object.values(PHOTOS).map((p) => `<li><a href="${esc(p.page)}" target="_blank" rel="noopener">${esc(p.title)}</a>：${esc(p.author)}／${p.licenseUrl ? `<a href="${esc(p.licenseUrl)}" target="_blank" rel="noopener">${esc(p.license)}</a>` : esc(p.license)}</li>`).join('')}</ul></section>`;
+  <section><h2>写真の出典</h2><p class="small">すべてWikimedia Commonsの写真です。大きさを縮小し、画面に合わせて端を切り取って表示しています。</p><details><summary>${Object.keys(PHOTOS).length}枚の出典を見る</summary><ul class="small">${Object.values(PHOTOS).map((p) => `<li><a href="${esc(p.page)}" target="_blank" rel="noopener">${esc(p.title)}</a>：${esc(p.author)}／${p.licenseUrl ? `<a href="${esc(p.licenseUrl)}" target="_blank" rel="noopener">${esc(p.license)}</a>` : esc(p.license)}</li>`).join('')}</ul></details></section>`;
 }
 
 function render(move = false) {
