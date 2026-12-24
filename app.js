@@ -1,5 +1,5 @@
 import { PHOTOS, PLACES } from './photos.js';
-import { findPhotos, Busy } from './photo-search.js';
+import { findPhotos, findByName, Busy } from './photo-search.js';
 
 // AIの窓口。公開したら、2つ目のアドレスを入れる
 const API = ['localhost', '127.0.0.1'].includes(location.hostname) ? 'http://localhost:8787' : 'https://dream-to-destination-ai.kyou-no-ippo-line.workers.dev';
@@ -23,9 +23,10 @@ let S = load();
 let busy = '';
 
 function https(u, host) { try { const x = new URL(u); return x.protocol === 'https:' && x.hostname === host; } catch { return false; } }
+function okPhoto(x) { return x && (https(x.src, 'upload.wikimedia.org') || https(x.src, 'thumb.wikimedia.org')) && https(x.page, 'commons.wikimedia.org'); }
 function cleanPhoto(p) { // 自動で見つけた写真。決まったサイトのもの以外は受け付けない
   if (!p || typeof p.place !== 'string' || !Array.isArray(p.list)) return null;
-  const list = p.list.filter((x) => x && (https(x.src, 'upload.wikimedia.org') || https(x.src, 'thumb.wikimedia.org')) && https(x.page, 'commons.wikimedia.org')).slice(0, 6);
+  const list = p.list.filter(okPhoto).slice(0, 6);
   return { place: p.place, list, n: Number.isInteger(p.n) && p.n >= -1 && p.n < list.length ? p.n : 0 };
 }
 function clean(d) { // 保存・読み込みのデータを、決まった形にそろえる
@@ -43,6 +44,9 @@ function clean(d) { // 保存・読み込みのデータを、決まった形に
     status: STATUS[w.status] ? w.status : 'want', month: YEAR.includes(w.month) ? w.month : null, days: num(w.days), cost: num(w.cost),
     date: /^\d{4}-\d{2}-\d{2}$/.test(w.date) ? w.date : '',
     photo: cleanPhoto(w.photo),
+    words: w.words && Array.isArray(w.words.list) ? { key: String(w.words.key), list: w.words.list.filter((x) => typeof x === 'string').slice(0, 4) } : null,
+    slides: w.slides && Array.isArray(w.slides.list) ? { key: String(w.slides.key), list: w.slides.list.filter(okPhoto).slice(0, 8) } : null,
+    off: list(w.off).filter((x) => https(x, 'commons.wikimedia.org')).slice(0, 60),
     detail: w.detail ? { spots: list(w.detail.spots), days: list(w.detail.days), tasks: list(w.detail.tasks) } : null,
   }));
   return { conditions: c, wishes, sample: !!d.sample, pass: String(d.pass ?? ''), auto: d.auto !== false };
@@ -81,18 +85,62 @@ function photosFor(place) {
   for (const p of PLACES) for (const x of p.words) if (x.length >= size && (parts.includes(x) || (x.length > 2 && place.includes(x)))) { best = p; size = x.length; }
   return best?.ids ?? [];
 }
-const auto = (w) => (S.auto && w?.photo && w.photo.place === w.place ? w.photo.list[w.photo.n] : null); // n が -1 なら使わない
 const needsPhoto = (w) => S.auto && w.photo?.place !== w.place && !photosFor(w.place).length;
-function pic(target, n = 0) { // 登録済みの写真 → 自動で見つけた写真 → イラスト の順
-  const w = typeof target === 'string' ? null : target, place = w ? w.place : target, ids = photosFor(place), found = ids.length ? null : auto(w), mark = w ? ` data-pic="${w.id}"` : '';
-  if (found) return `<div class="pic"${mark}><img src="${esc(found.src)}" loading="lazy" alt="${esc(place)}（自動で選んだ写真）"><a class="credit" href="${esc(found.page)}" target="_blank" rel="noopener">自動：${esc(found.title)}｜${esc(found.author)}｜${esc(found.license)}</a></div>`;
-  if (!ids.length) {
-    const hue = [...place].reduce((h, c) => (h + c.charCodeAt(0) * 7) % 60, 0) + 120;
-    return `<div class="pic"${mark}><svg viewBox="0 0 400 240" preserveAspectRatio="xMidYMid slice" role="img" aria-label="${esc(place)}のイラスト"><rect width="400" height="240" fill="hsl(${hue - 80} 55% 86%)"/><circle cx="300" cy="70" r="30" fill="#e9a06f"/><path d="M0 170 90 90l70 60 80-90 160 120v60H0z" fill="hsl(${hue} 24% 58%)"/><path d="M0 200q110-50 210-10t190-20v70H0z" fill="hsl(${hue} 30% 38%)"/></svg><span class="credit">イラスト（写真は未登録）</span></div>`;
-  }
-  const id = ids[n % ids.length], p = PHOTOS[id];
-  return `<div class="pic"${mark}><img src="img/${id}.jpg" loading="lazy" alt="${esc(p.title)}"><a class="credit" href="${esc(p.page)}" target="_blank" rel="noopener">${esc(p.title)}｜${esc(p.author)}｜${esc(p.license)}</a></div>`;
+const keyOf = (w) => `${w.place}|${w.todo}`;
+const local = (id) => ({ ...PHOTOS[id], src: `img/${id}.jpg` });
+const MAX_SLIDES = 6;
+const broken = new Set(); // 今回読み込めなかった写真。飛ばして次を出す
+function slidesOf(w, all = false) { // 代表の1枚 → やりたいことの写真 → 残り、の順
+  const ids = photosFor(w.place).map(local);
+  const own = !ids.length && S.auto && w.photo?.place === w.place && w.photo.n >= 0 ? [w.photo.list[w.photo.n], ...w.photo.list.filter((_, i) => i !== w.photo.n)].filter(Boolean) : [];
+  const words = S.auto && w.slides?.key === keyOf(w) ? w.slides.list : [];
+  const seen = new Set(), list = [...(ids.length ? ids : own.slice(0, 1)), ...words, ...own.slice(1)].filter((p) => !seen.has(p.page) && seen.add(p.page));
+  return all ? list : list.filter((p) => !w.off?.includes(p.page) && !broken.has(p.src)).slice(0, MAX_SLIDES);
 }
+function pic(target, n = 0) { // 写真がなければイラスト
+  const w = typeof target === 'string' ? null : target, place = w ? w.place : target, mark = w ? ` data-pic="${w.id}"` : '';
+  const p = w ? slidesOf(w)[n] : photosFor(place).map(local)[n];
+  if (p) {
+    const found = !p.src.startsWith('img/');
+    return `<div class="pic"${mark}><img src="${esc(p.src)}" ${n ? '' : 'loading="lazy" '}alt="${esc(found ? `${place}：${p.title}` : p.title)}"><a class="credit" href="${esc(p.page)}" target="_blank" rel="noopener">${found ? '自動：' : ''}${esc(p.title)}｜${esc(p.author)}｜${esc(p.license)}</a></div>`;
+  }
+  const hue = [...place].reduce((h, c) => (h + c.charCodeAt(0) * 7) % 60, 0) + 120;
+  return `<div class="pic"${mark}><svg viewBox="0 0 400 240" preserveAspectRatio="xMidYMid slice" role="img" aria-label="${esc(place)}のイラスト"><rect width="400" height="240" fill="hsl(${hue - 80} 55% 86%)"/><circle cx="300" cy="70" r="30" fill="#e9a06f"/><path d="M0 170 90 90l70 60 80-90 160 120v60H0z" fill="hsl(${hue} 24% 58%)"/><path d="M0 200q110-50 210-10t190-20v70H0z" fill="hsl(${hue} 30% 38%)"/></svg><span class="credit">イラスト（写真は未登録）</span></div>`;
+}
+
+// 大きな写真のスライドショー。動きを減らす設定の端末では、止めた状態で始める
+const SLIDE_MS = 6000;
+const at = {};
+let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const slideNo = (w) => Math.min(at[w.id] ?? 0, Math.max(0, slidesOf(w).length - 1));
+const showBar = (w) => {
+  const list = slidesOf(w), n = slideNo(w), hidden = slidesOf(w, true).length > slidesOf(w, true).filter((p) => !w.off?.includes(p.page)).length;
+  return `${list.length > 1 ? `<button class="mini" data-act="slide" data-step="-1" data-id="${w.id}" aria-label="前の写真">前へ</button><button class="mini" data-act="pause" data-id="${w.id}">${paused ? '再生' : '一時停止'}</button><button class="mini" data-act="slide" data-step="1" data-id="${w.id}" aria-label="次の写真">次へ</button><span class="small">${n + 1} / ${list.length}枚</span>` : ''}${list.length ? `<button class="mini" data-act="drop-photo" data-id="${w.id}">この写真を外す</button>` : ''}${hidden ? `<button class="mini" data-act="undrop" data-id="${w.id}">外した写真を戻す</button>` : ''}${looking === w.id ? '<span class="small">やりたいことに合う写真を探しています</span>' : ''}`;
+};
+const hero = (w, words) => `<div class="hero" data-show="${w.id}"><div class="stage">${pic(w, slideNo(w))}</div><div class="words">${words}</div></div><div class="row showbar" data-bar="${w.id}">${showBar(w)}</div>`;
+function drawBar(w) { const b = $(`[data-bar="${w.id}"]`); if (b) { const act = b.contains(document.activeElement) && document.activeElement.dataset; b.innerHTML = showBar(w); if (act) b.querySelector(`[data-act="${act.act}"]${act.step ? `[data-step="${act.step}"]` : ''}`)?.focus(); } }
+async function turn(w, n) {
+  const stage = $(`[data-show="${w.id}"] .stage`), list = slidesOf(w);
+  if (!stage) return;
+  at[w.id] = list.length ? (n + list.length) % list.length : 0;
+  const p = list[at[w.id]], key = p?.src ?? '';
+  if (p) { // 読み込んでから切り替える
+    const fine = await new Promise((r) => { const i = new Image(); i.onload = () => r(true); i.onerror = () => r(false); i.src = p.src; });
+    if (!fine) { broken.add(p.src); return turn(w, at[w.id]); }
+  }
+  if (!stage.isConnected || (slidesOf(w)[at[w.id]]?.src ?? '') !== key) return; // 待つ間に別の写真へ進んだ
+  const box = document.createElement('div');
+  box.innerHTML = pic(w, at[w.id]);
+  const now = box.firstChild, old = [...stage.children];
+  now.classList.add('fade');
+  stage.append(now);
+  setTimeout(() => old.forEach((x) => x.remove()), 900);
+  drawBar(w);
+}
+setInterval(() => {
+  const id = $('[data-show]')?.dataset.show, w = id && find(id);
+  if (w && !paused && !document.hidden && slidesOf(w).length > 1) turn(w, slideNo(w) + 1);
+}, SLIDE_MS);
 const whenTag = (w) => {
   if (w.status === 'visited') return '<span class="tag fixed">訪問済み</span>';
   if (w.status === 'booked') return `<span class="tag fixed">確定 ${esc(w.date || (w.month ? `${w.month}月` : '日付未入力'))}</span>`;
@@ -117,7 +165,7 @@ function home() {
   const left = dated ? Math.round((new Date(next.date) - new Date(today)) / 864e5) : null;
   const spots = sorted().flatMap((w) => (w.detail?.spots ?? []).slice(0, 5).map((s) => ({ ...s, w }))).filter((s, i) => i % 2 === 0).slice(0, 3);
   const count = Object.entries(STATUS).map(([k, v]) => `${v} ${S.wishes.filter((w) => w.status === k).length}`).join('　');
-  return `${sampleNote()}<div class="hero">${pic(next)}<div class="words"><p>${left === null ? '次の旅の候補' : left ? `出発まで あと${left}日` : '今日、出発です'}</p><h1>${esc(next.catch || next.place)}</h1><p>${esc(next.place)}　${next.month || next.date ? `${monthOf(next)}月` : '時期は未定'}</p><div class="row"><a class="btn main" href="#trip/${next.id}">旅の詳細を見る</a><a class="btn" href="#calendar">年間カレンダー</a></div></div></div>
+  return `${sampleNote()}${hero(next, `<p>${left === null ? '次の旅の候補' : left ? `出発まで あと${left}日` : '今日、出発です'}</p><h1>${esc(next.catch || next.place)}</h1><p>${esc(next.place)}　${next.month || next.date ? `${monthOf(next)}月` : '時期は未定'}</p><div class="row"><a class="btn main" href="#trip/${next.id}">旅の詳細を見る</a><a class="btn" href="#calendar">年間カレンダー</a></div>`)}
   ${S.wishes.some((w) => w.reason) ? '' : `<section class="panel"><h2>次は、AIに計画を頼みましょう</h2><p>予算と休みに収まる旅行を、1年の中に並べます。</p>${aiButton('年間計画を作る')}</section>`}
   <section><h2>行きたい場所</h2><p class="small">${count}</p><div class="grid">${sorted().map((w) => card(w)).join('')}</div></section>
   ${spots.length ? `<section><h2>好みに合いそうな体験</h2><p class="small">AIの提案です。実在や営業状況は、地図で確かめてください。</p><div class="grid">${spots.map(spot).join('')}</div></section>` : ''}`;
@@ -153,29 +201,53 @@ function calendar() {
   ${off.length ? `<section><h2>保留・翌年以降の候補</h2><div class="grid">${off.map((w) => card(w, `<p class="small">${w.holdReason ? `理由：${esc(w.holdReason)}` : 'まだ時期を決めていません'}</p><p class="small">${estimate(w)}</p>`)).join('')}</div></section>` : ''}`;
 }
 
-function photoTools(w) {
-  if (!S.auto || photosFor(w.place).length || w.photo?.place !== w.place) return '';
-  if (!w.photo.list.length) return '<p class="note">この場所の写真は見つかりませんでした。</p>';
-  return `<div class="note row"><span>写真は、地名から自動で探したものです。違う場所の写真が出ることもあります。</span>${w.photo.list.length > 1 || w.photo.n < 0 ? `<button class="mini" data-act="next-photo" data-id="${w.id}">${w.photo.n < 0 ? '写真を使う' : '別の写真にする'}</button>` : ''}${w.photo.n < 0 ? '' : `<button class="mini" data-act="no-photo" data-id="${w.id}">写真を使わない</button>`}</div>`;
-}
+let searching = false, stopped = false, wordsOff = false, looking = '';
 function showPhoto(w) { // 入力中の内容を消さないよう、写真の部分だけを描き直す
-  document.querySelectorAll(`[data-pic="${w.id}"]`).forEach((x) => { x.outerHTML = pic(w); });
-  if (location.hash === `#trip/${w.id}`) $('#photo-tools').innerHTML = photoTools(w);
+  document.querySelectorAll(`.card [data-pic="${w.id}"]`).forEach((x) => { x.outerHTML = pic(w); });
+  if ($(`[data-show="${w.id}"] .stage svg`)) turn(w, 0); else drawBar(w);
 }
-let searching = false, stopped = false;
+const needsWords = (w) => w.todo && w.words?.key !== keyOf(w);
+const needsSlides = (w) => w.todo && w.words?.key === keyOf(w) && w.slides?.key !== keyOf(w);
+async function getWords() { // まとめて1回だけAIに頼む。失敗しても、ほかの機能は止めない
+  const ws = S.wishes.filter(needsWords).slice(0, 12);
+  if (!ws.length || wordsOff || !S.pass || !API) return false;
+  const keys = Object.fromEntries(ws.map((w) => [w.id, keyOf(w)]));
+  try {
+    const { words } = await ask('/words', { wishes: ws.map(({ id, place, todo }) => ({ id, place, todo })) });
+    for (const w of ws) { const now = find(w.id); if (now && keyOf(now) === keys[w.id]) now.words = { key: keys[w.id], list: words[w.id] ?? [] }; }
+    save();
+    return true;
+  } catch { wordsOff = true; return false; }
+}
+async function getSlides(w) {
+  const { id } = w, key = keyOf(w), list = [];
+  looking = id; drawBar(w);
+  for (const word of w.words.list) for (const p of await findByName(word, 1, 2)) if (!list.some((x) => x.page === p.page)) list.push(p);
+  const now = find(id);
+  if (now && keyOf(now) === key) { // 言葉ごとに1枚ずつ先に並べ、同じ内容が続かないようにする
+    now.slides = { key, list: [...list.filter((_, i) => i % 2 === 0), ...list.filter((_, i) => i % 2)] };
+    save(); showPhoto(now);
+  }
+}
 async function searchPhotos() {
-  if (searching || stopped) return;
+  if (searching || stopped || !S.auto) return;
   searching = true;
   try {
-    for (let w; !stopped && (w = S.wishes.find((x) => needsPhoto(x) && !x.failed));) {
-      const { id, place } = w;
+    while (!stopped && S.auto) {
+      const open = $('[data-show]')?.dataset.show, order = [...S.wishes].sort((a, b) => (b.id === open) - (a.id === open)); // 見ている旅行を先に
+      const w = order.find((x) => needsPhoto(x) && !x.failed), s = order.find((x) => needsSlides(x) && !x.failed);
+      if (!w && !s) { if (await getWords()) continue; break; }
+      const target = w ?? s, { id, place } = target;
       try {
+        if (!w) { await getSlides(s); continue; }
         const list = await findPhotos(place);
         const now = find(id);
         if (now?.place === place) { now.photo = { place, list, n: 0 }; save(); showPhoto(now); }
       } catch (e) {
         if (e instanceof Busy) stopped = true; // 混雑時はやめて、次に開いた時に続きを探す
-        else Object.defineProperty(w, 'failed', { value: true, configurable: true }); // 保存しないので、次に開いた時はまた探す
+        else Object.defineProperty(target, 'failed', { value: true, configurable: true }); // 保存しないので、次に開いた時はまた探す
+      } finally {
+        if (looking) { const l = find(looking); looking = ''; if (l) drawBar(l); }
       }
     }
   } finally { searching = false; }
@@ -184,13 +256,12 @@ async function searchPhotos() {
 function trip(id) {
   const w = find(id);
   if (!w) return '<h1>この旅行は見つかりません</h1><p><a href="#wishes">行きたい場所に戻る</a></p>';
-  const d = w.detail, two = photosFor(w.place).length > 1;
-  return `${sampleNote()}<div class="hero">${pic(w)}<div class="words"><div class="row">${whenTag(w)}</div><h1>${esc(w.catch || w.place)}</h1><p>${esc(w.place)}　${estimate(w)}</p></div></div>
-  <div id="photo-tools">${photoTools(w)}</div>
+  const d = w.detail;
+  return `${sampleNote()}${hero(w, `<div class="row">${whenTag(w)}</div><h1>${esc(w.catch || w.place)}</h1><p>${esc(w.place)}　${estimate(w)}</p>`)}
   ${w.reason ? `<section><h2>この時期・順番をすすめる理由</h2><p>${esc(w.reason)}</p>${w.holdReason ? `<p class="small">保留の理由：${esc(w.holdReason)}</p>` : ''}</section>` : ''}
   <section class="panel"><h2>${d ? '旅の内容を作り直す' : '旅の内容を作る'}</h2><label for="request">要望（任意）</label><input id="request" maxlength="200" placeholder="例：移動を減らして、カフェの時間を長めに"><div class="row" style="margin-top:.8rem"><button class="main" data-act="detail" data-id="${w.id}" ${busy ? 'disabled' : ''}>${busy === w.id ? '旅の内容を考えています（30秒ほど）' : d ? 'この要望で作り直す' : 'おすすめと日程を作る'}</button></div></section>
   ${d ? `<div class="note">ここから下はAIの提案で、最新情報ではありません（情報源：AIの知識・未確認）。営業時間、交通、入国条件は公式サイトで確かめてください。</div>
-  <section><h2>おすすめ</h2><div class="grid">${d.spots.map((s) => spot(s)).join('')}</div></section>${two ? `<section>${pic(w, 1).replace('class="pic"', 'class="pic" style="height:300px;border-radius:6px"').replace('<img ', '<img style="height:100%" ')}</section>` : ''}
+  <section><h2>おすすめ</h2><div class="grid">${d.spots.map((s) => spot(s)).join('')}</div></section>
   <section><h2>日ごとのモデルコース</h2><ol class="course">${d.days.map((x, i) => `<li><b>${i + 1}日目</b><div><h3>${esc(x.title)}</h3><p>${esc(x.text)}</p></div></li>`).join('')}</ol></section>
   <section><h2>準備リスト</h2><ul class="checks">${d.tasks.map((x, i) => `<li><label><input type="checkbox" data-task="${i}" data-id="${w.id}" ${x.done ? 'checked' : ''}><span>${esc(x.title)}<br><small>${esc(x.when)}</small></span></label></li>`).join('')}</ul></section>` : ''}
   <section class="panel"><h2>自分で編集する</h2><form id="edit" data-id="${w.id}"><div class="fields"><div><label for="e-place">国・都市</label><input id="e-place" name="place" value="${esc(w.place)}" maxlength="60" required></div><div><label for="e-todo">やりたいこと</label><input id="e-todo" name="todo" value="${esc(w.todo)}" maxlength="200"></div>
@@ -203,7 +274,7 @@ function trip(id) {
 
 function settings() {
   return `<h1>設定</h1><section class="panel" style="margin-top:1rem"><h2>AIを使うための合言葉</h2><form id="pass"><label for="passphrase">アプリを渡してくれた人から聞いた合言葉</label><input id="passphrase" name="pass" type="password" autocomplete="off" value="${esc(S.pass)}"><p><button class="main">保存する</button></p></form></section>
-  <section class="panel"><h2>データの保存</h2><p>登録した内容は、このブラウザの中だけに保存されます。別の端末へ移す時は、書き出したファイルを読み込んでください。</p><p>AIに頼む時だけ、旅の条件と行きたい場所をCloudflareのAIに送ります。名前や連絡先は書かないでください。</p><p class="checks"><label for="auto"><input id="auto" type="checkbox" ${S.auto ? 'checked' : ''}><span class="keep">登録のない場所の写真を自動で探す（お試し）。「国・都市」に書いた文字をWikipediaとWikimedia Commonsに送ります</span></label></p><div class="row"><button data-act="export">書き出す</button><label class="btn" for="file" style="margin:0">読み込む</label><input id="file" type="file" accept="application/json" style="position:absolute;width:1px;min-height:0;height:1px;opacity:0;padding:0"><button class="warn" data-act="wipe">全データを削除</button></div></section>
+  <section class="panel"><h2>データの保存</h2><p>登録した内容は、このブラウザの中だけに保存されます。別の端末へ移す時は、書き出したファイルを読み込んでください。</p><p>AIに頼む時だけ、旅の条件と行きたい場所をCloudflareのAIに送ります。名前や連絡先は書かないでください。</p><p class="checks"><label for="auto"><input id="auto" type="checkbox" ${S.auto ? 'checked' : ''}><span class="keep">写真を自動で探す（お試し）。「国・都市」に書いた文字と、「やりたいこと」からAIが選んだ言葉を、WikipediaとWikimedia Commonsに送ります</span></label></p><div class="row"><button data-act="export">書き出す</button><label class="btn" for="file" style="margin:0">読み込む</label><input id="file" type="file" accept="application/json" style="position:absolute;width:1px;min-height:0;height:1px;opacity:0;padding:0"><button class="warn" data-act="wipe">全データを削除</button></div></section>
   <section><h2>写真の出典</h2><p class="small">すべてWikimedia Commonsの写真です。大きさを縮小し、画面に合わせて端を切り取って表示しています。</p><details><summary>${Object.keys(PHOTOS).length}枚の出典を見る</summary><ul class="small">${Object.values(PHOTOS).map((p) => `<li><a href="${esc(p.page)}" target="_blank" rel="noopener">${esc(p.title)}</a>：${esc(p.author)}／${p.licenseUrl ? `<a href="${esc(p.licenseUrl)}" target="_blank" rel="noopener">${esc(p.license)}</a>` : esc(p.license)}</li>`).join('')}</ul></details></section>`;
 }
 
@@ -280,8 +351,10 @@ function move(id, step) {
 const add = (place, todo) => S.wishes.push({ id: newId(), place: place.slice(0, 60), todo: (todo ?? '').slice(0, 200), status: 'want', priority: S.wishes.length + 1, month: null, date: '', days: '', cost: '', detail: null });
 
 const acts = {
-  'next-photo'(b) { const w = find(b.dataset.id); w.photo.n = (w.photo.n + 1) % w.photo.list.length; save(); showPhoto(w); },
-  'no-photo'(b) { const w = find(b.dataset.id); w.photo.n = -1; save(); showPhoto(w); },
+  slide(b) { const w = find(b.dataset.id); paused = true; turn(w, slideNo(w) + Number(b.dataset.step)); },
+  pause(b) { paused = !paused; drawBar(find(b.dataset.id)); },
+  'drop-photo'(b) { const w = find(b.dataset.id), p = slidesOf(w)[slideNo(w)]; w.off = [...(w.off ?? []), p.page]; save(); turn(w, slideNo(w)); drawBar(w); },
+  undrop(b) { const w = find(b.dataset.id); w.off = []; if (w.photo?.n < 0) w.photo.n = 0; save(); turn(w, 0); },
   sample() { SAMPLE.forEach(([p, t]) => add(p, t)); S.sample = true; Object.assign(S.conditions, { from: '東京', budget: 600000, leave: 10, maxDays: 8, year: 2027 }); save(); render(); },
   'clear-sample'() { if (confirm('サンプルの旅行と条件を消します。よいですか？')) { S = { ...empty(), pass: S.pass }; save(); location.hash = 'setup'; render(); } },
   plan: makePlan, detail: (b) => makeDetail(b.dataset.id), up: (b) => move(b.dataset.id, -1), down: (b) => move(b.dataset.id, 1),
@@ -292,7 +365,10 @@ const acts = {
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b) acts[b.dataset.act](b); });
 document.addEventListener('error', (e) => { // 写真が読めない時は、イラストに替える
   if (!e.target.matches?.('.pic img')) return;
-  const box = e.target.closest('.pic'), id = box.dataset.pic, art = document.createElement('div');
+  const box = e.target.closest('.pic'), id = box.dataset.pic, w = id && find(id), art = document.createElement('div');
+  broken.add(e.target.getAttribute('src'));
+  if (w && box.closest('.stage')) return void turn(w, slideNo(w));
+  if (w) { box.outerHTML = pic(w); return; }
   art.innerHTML = pic('　');
   if (id) art.firstChild.dataset.pic = id; // あとで別の写真に替えられるように、目印を残す
   box.replaceWith(art.firstChild);
@@ -332,7 +408,7 @@ document.addEventListener('submit', (e) => {
     if (month || v('date')) w.holdReason = '';
     Object.assign(w, { place: v('place'), todo: v('todo'), status: v('status') === 'want' && (month || v('date')) ? 'plan' : v('status'), month, date: v('date'), days, cost });
     if (save()) say('変更を保存しました'); render();
-  } else if (e.target.id === 'pass') { S.pass = v('pass'); if (save()) say('合言葉を保存しました'); }
+  } else if (e.target.id === 'pass') { S.pass = v('pass'); wordsOff = false; if (save()) say('合言葉を保存しました'); searchPhotos(); }
 });
 addEventListener('hashchange', () => render(true));
 render();

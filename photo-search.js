@@ -1,7 +1,7 @@
 // 登録のない場所の写真を、Wikimedia Commonsの「良質な画像」から探す。送るのは地名だけ
 const MAX = 6;
 const NG = /map|locator|location|flag|coat[ _]of|emblem|logo|seal[ _]of|satellite|landsat|sentinel|nasa|modis|iss0|astronaut|orthographic|diagram|chart|plan[ _]of|portrait|stamp|banknote|地図|位置|旗|紋章/i;
-const OTHER = /\b(fifa|uefa|football|soccer|rugby|cricket|match|vs|grand prix|gp|formula|rally|race|marathon|championships?|cup|olympics?|team|aircraft|airbus|boeing|airlines?|airways|airport|locomotive|trains?|railway|bus|cars?|truck|ferrari|porsche|hotel|coins?|museum|paintings?|sculpture|statue|president|minister|embassy|awards?|moth|butterfly|beetle|spider|bird|flowers?|skull)\b|\([A-Z][a-z]+ [a-z]+\)/i;
+const OTHER = /\b(fifa|uefa|football|soccer|rugby|cricket|match|vs|grand prix|gp|formula|rally|race|marathon|championships?|cup|olympics?|team|aircraft|airbus|boeing|airlines?|airways|airport|locomotive|trains?|railway|bus|cars?|truck|ferrari|porsche|hotel|center|centre|entrance|sign|signs|road|highway|parking|mural|office|school|station|toilets?|coins?|museum|paintings?|sculpture|statue|president|minister|embassy|awards?|moth|butterfly|beetle|spider|bird|flowers?|skull)\b|\([A-Z][a-z]+ [a-z]+\)/i;
 const SCENIC = /view|panoram|landscape|coast|cliff|mountain|mount |peak|lake|beach|fall|village|bay|valley|national park|sunset|sunrise|harbou?r|river|old town|street|forest|rock|canyon|desert|trull|sea/i;
 const VIEW = /view|vista|vue|panoram|landscape|skyline/i;
 
@@ -53,18 +53,26 @@ async function english(name, get) { // 地名の記事がある時だけ、英�
   return (en ?? name).replace(/\s*\(.*\)$/, '').split(',')[0];
 }
 
+// 英語の名前が題名に入った写真を探す。enough 枚集まったら、それ以上は問い合わせない
+export async function findByName(name, enough, max, get = (...a) => fetch(...a)) {
+  const key = name.replace(/["\\]/g, ''), found = [];
+  for (const extra of [' incategory:"Quality images"', '']) { // まず審査を通った写真、足りなければ全体から
+    const pages = await api('commons.wikimedia.org', { generator: 'search', gsrnamespace: '6', gsrlimit: '50', gsrsearch: `intitle:"${key}" filemime:image/jpeg${extra}`, ...INFO }, get);
+    const scenic = (p) => { const t = p.title.replaceAll(key, ''); return VIEW.test(t) ? 0 : SCENIC.test(t) ? 1 : 2; }; // 眺め、風景、その他の順
+    for (const p of pages.sort((x, y) => scenic(x) - scenic(y) || x.index - y.index).map(usable)) if (p && !found.some((x) => x.page === p.page) && found.filter((x) => x.title.slice(0, 14) === p.title.slice(0, 14)).length < 2 && found.length < max) found.push(p); // 似た題名は2枚まで
+    if (found.length >= enough) break;
+  }
+  const short = key.split(' ').slice(0, -1).join(' ');
+  if (!found.length && short.includes(' ')) return findByName(short, enough, max, get); // 見つからない時は、最後の語を外して探し直す
+  return found;
+}
+
 export async function findPhotos(place, get = (...a) => fetch(...a)) {
   const names = [...new Set([place.trim(), ...place.split(/[\s・、,／/（）()]+/).reverse()])].filter((x) => x.length > 1).slice(0, 3);
   for (const name of names) {
     const en = await english(name, get);
     if (!en) continue;
-    const key = en.replace(/"/g, ''), found = [];
-    for (const extra of [' incategory:"Quality images"', '']) { // まず審査を通った写真、足りなければ全体から
-      const pages = await api('commons.wikimedia.org', { generator: 'search', gsrnamespace: '6', gsrlimit: '50', gsrsearch: `intitle:"${key}" filemime:image/jpeg${extra}`, ...INFO }, get);
-      const scenic = (p) => { const t = p.title.replaceAll(key, ''); return VIEW.test(t) ? 0 : SCENIC.test(t) ? 1 : 2; }; // 眺め、風景、その他の順
-      for (const p of pages.sort((x, y) => scenic(x) - scenic(y) || x.index - y.index).map(usable)) if (p && !found.some((x) => x.page === p.page) && found.filter((x) => x.title.slice(0, 14) === p.title.slice(0, 14)).length < 2 && found.length < MAX) found.push(p); // 似た題名は2枚まで
-      if (found.length >= 3) break;
-    }
+    const found = await findByName(en, 3, MAX, get);
     if (found.length) return found;
   }
   return [];
