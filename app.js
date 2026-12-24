@@ -47,7 +47,7 @@ function clean(d) { // 保存・読み込みのデータを、決まった形に
     photo: cleanPhoto(w.photo),
     words: w.words && Array.isArray(w.words.list) ? { key: String(w.words.key), list: w.words.list.filter((x) => typeof x === 'string').slice(0, 4) } : null,
     slides: w.slides && Array.isArray(w.slides.list) ? { key: String(w.slides.key), list: w.slides.list.filter(okPhoto).slice(0, 8) } : null,
-    links: w.links && Array.isArray(w.links.list) ? { key: String(w.links.key), list: w.links.list.filter((x) => x && webUrl(x.url)).slice(0, 4) } : null,
+    links: w.links?.v === 2 && Array.isArray(w.links.list) ? { v: 2, key: String(w.links.key), list: w.links.list.filter((x) => x && typeof x.name === 'string' && typeof x.en === 'string' && (!x.url || webUrl(x.url))).slice(0, 4) } : null,
     off: list(w.off).filter((x) => https(x, 'commons.wikimedia.org')).slice(0, 60),
     detail: w.detail ? { spots: list(w.detail.spots), days: list(w.detail.days), tasks: list(w.detail.tasks) } : null,
   }));
@@ -167,11 +167,23 @@ const estimate = (w) => (w.days && w.cost ? `${w.days}日間・約${yen(w.cost)}
 const sampleNote = () => (S.sample ? '<div class="note row">いま表示しているのは、お試し用のサンプルです。<button class="mini" data-act="clear-sample">サンプルを消して始める</button></div>' : '');
 const aiButton = (label) => `<button class="main" data-act="plan" ${busy ? 'disabled' : ''}>${busy === 'plan' ? '計画を考えています（30秒ほど）' : label}</button>`;
 
-function linkList(w) { // やりたいことに出てくる場所の公式サイトなど
-  const list = w.links?.key === keyOf(w) ? w.links.list : [];
-  return list.length ? `<ul class="links">${list.map((x) => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.name)}</a> <span class="small">${x.official ? `公式サイト・${esc(new URL(x.url).hostname.replace(/^www\./, ''))}` : 'Wikipedia'}</span></li>`).join('')}</ul>` : '';
+// 地球の歩き方の観光ガイド。ページがあると確認できた地域だけを直接つなぐ
+const GUIDES = { フロリダ: ['オーランド', 'orlando'], オーランド: ['オーランド', 'orlando'], ハワイ: ['ハワイ', 'hawaii'], ホノルル: ['ハワイ', 'hawaii'], アメリカ: ['アメリカ', 'us'], ニューヨーク: ['ニューヨーク', 'newyork'], ロサンゼルス: ['ロサンゼルス', 'losangeles'], ラスベガス: ['ラスベガス', 'lasvegas'], サンフランシスコ: ['サンフランシスコ', 'sanfrancisco'], シアトル: ['シアトル', 'seattle'], ボストン: ['ボストン', 'boston'], シカゴ: ['シカゴ', 'chicago'] };
+const google = (q) => `https://www.google.com/search?hl=ja&q=${encodeURIComponent(q)}`;
+const maps = (q) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+const go = (url, text) => `<a class="btn mini" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
+const linksOf = (w) => (w.links?.key === keyOf(w) ? w.links.list : []);
+const linkList = (w) => { // カードには、見どころへのリンクだけを出す
+  const list = linksOf(w).filter((x) => x.spot).slice(0, 3);
+  return list.length ? `<ul class="links">${list.map((x) => `<li><a href="${esc(google(`${x.name} 観光 見どころ 周辺`))}" target="_blank" rel="noopener noreferrer">${esc(x.name)}の見どころ</a></li>`).join('')}</ul>` : '';
+};
+function linkBox(w) { // 何ができて、周りに何があるか
+  const guide = Object.entries(GUIDES).filter(([k]) => w.place.includes(k)).sort((a, b) => b[0].length - a[0].length || (a[0] === 'アメリカ') - (b[0] === 'アメリカ'))[0]?.[1];
+  const more = (x) => (x.url ? `<p class="small"><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${x.official ? '公式サイト' : 'Wikipedia'}</a>（${esc(new URL(x.url).hostname.replace(/^www\./, ''))}）</p>` : '');
+  return `<section class="panel guide"><h2>旅の下調べ</h2><h3>${esc(w.place)}</h3><div class="row">${guide ? go(`https://www.arukikata.co.jp/area/${guide[1]}/`, `地球の歩き方：${guide[0]}`) : ''}${go(google(`${w.place} 観光 見どころ モデルコース`), '見どころ・モデルコース')}${go(google(`${w.place} 観光 (site:arukikata.co.jp OR site:rurubu.jp)`), '地球の歩き方・るるぶの記事')}${go(maps(`${w.place} 観光スポット`), '観光スポットの地図')}</div>
+  ${linksOf(w).map((x) => `<h3>${esc(x.name)}</h3><div class="row">${x.spot ? `${go(google(`${x.name} 観光 見どころ 楽しみ方`), '何ができる？')}${go(maps(`観光スポット near ${x.en}`), '周辺の観光スポット')}${go(maps(`ローカル レストラン カフェ near ${x.en}`), '周辺のごはん・カフェ')}` : go(maps(`${x.name} ${w.place}`), '地図で探す')}</div>${more(x)}`).join('')}
+  <p class="small">GoogleやGoogleマップなど、外部のサイトが開きます。</p></section>`;
 }
-const linkBox = (w) => (linkList(w) ? `<section class="panel"><h2>もっとワクワクするリンク</h2>${linkList(w)}</section>` : '');
 
 function card(w, extra = '') {
   return `<article class="card">${pic(w)}<div class="in"><div class="row">${whenTag(w)}</div><h3><a href="#trip/${w.id}">${esc(w.place)}</a></h3>
@@ -238,7 +250,7 @@ async function getLinks(w) {
   try { list = await findLinks(w.words.list); } catch (e) { if (e instanceof Busy) throw e; linkFailed.add(key); return; } // 写真探しは続ける
   const now = find(id);
   if (!now || keyOf(now) !== key) return;
-  now.links = { key, list }; save();
+  now.links = { v: 2, key, list }; save();
   document.querySelectorAll(`[data-links="${id}"]`).forEach((x) => { x.innerHTML = linkList(now); });
   document.querySelectorAll(`[data-linkbox="${id}"]`).forEach((x) => { x.innerHTML = linkBox(now); });
 }

@@ -84,6 +84,7 @@ export async function findLinks(names, get = (...a) => fetch(...a)) {
   const pages = await api('en.wikipedia.org', { titles: names.join('|'), prop: 'pageprops', ppprop: 'wikibase_item|disambiguation' }, get);
   const ids = [...new Set(pages.filter((p) => p.pageprops?.wikibase_item && !('disambiguation' in p.pageprops)).map((p) => p.pageprops.wikibase_item))];
   if (!ids.length) return [];
+  const title = Object.fromEntries(pages.map((p) => [p.pageprops?.wikibase_item, p.title]));
   const entities = await api('www.wikidata.org', { action: 'wbgetentities', redirects: 'yes', ids: ids.join('|'), props: 'claims|labels|sitelinks', languages: 'ja|en', sitefilter: 'jawiki' }, get, true, (d) => d.entities ?? {});
   return ids.map((id) => {
     const e = entities[id], name = e?.labels?.ja?.value ?? e?.labels?.en?.value;
@@ -91,9 +92,10 @@ export async function findLinks(names, get = (...a) => fetch(...a)) {
     const japanese = (c) => c.qualifiers?.P407?.some((q) => q.datavalue?.value?.id === 'Q5287');
     const site = sites.find(japanese) ?? sites.find((c) => c.rank === 'preferred') ?? sites[0];
     if (!name) return null;
-    if (site) return { name, url: site.mainsnak.datavalue.value, official: true };
-    const title = e.sitelinks?.jawiki?.title;
-    return title ? { name, url: `https://ja.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`, official: false } : null;
+    const base = { name, en: title[id] ?? name, spot: !!e.claims?.P625 }; // P625=位置情報。あれば場所。料理などにはない
+    if (site) return { ...base, url: site.mainsnak.datavalue.value, official: true };
+    const wiki = e.sitelinks?.jawiki?.title;
+    return { ...base, url: wiki ? `https://ja.wikipedia.org/wiki/${encodeURIComponent(wiki.replace(/ /g, '_'))}` : '', official: false };
   }).filter(Boolean);
 }
 export function webUrl(u) { try { return ['https:', 'http:'].includes(new URL(u).protocol); } catch { return false; } }
