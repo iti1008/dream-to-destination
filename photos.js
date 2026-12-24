@@ -1112,6 +1112,20 @@ export const PHOTOS = {
   "license": "CC BY-SA 3.0",
   "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
   "page": "https://commons.wikimedia.org/wiki/File:Lake-Nakuru-Baboon-Hill-View.JPG"
+ },
+ "fl1": {
+  "title": "エバーグレーズ国立公園",
+  "author": "Everglades NPS from Homestead, Florida, United States",
+  "license": "Public domain",
+  "licenseUrl": "",
+  "page": "https://commons.wikimedia.org/wiki/File:Sunset_over_the_River_of_Grass,_NPSphoto,_G.Gardner_(9255157507).jpg"
+ },
+ "fl2": {
+  "title": "オーシャン・ドライブ",
+  "author": "chensiyuan",
+  "license": "CC BY-SA 4.0",
+  "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Ocean_drive_day_2009j.JPG"
  }
 };
 
@@ -1234,5 +1248,6 @@ export const PLACES = [
 {"words": ["ニューカレドニア", "ヌメア"], "ids": ["nc1"]},
 {"words": ["ウルグアイ", "モンテビデオ"], "ids": ["uy1"]},
 {"words": ["ナミビア", "ナミブ砂漠"], "ids": ["na1"]},
-{"words": ["ケニア", "ナイロビ"], "ids": ["ke1"]}
+{"words": ["ケニア", "ナイロビ"], "ids": ["ke1"]},
+{"words": ["フロリダ", "マイアミ", "オーランド", "キーウェスト", "エバーグレーズ"], "ids": ["fl1", "fl2"]}
 ];

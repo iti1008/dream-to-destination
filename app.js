@@ -63,9 +63,9 @@ const find = (id) => S.wishes.find((w) => w.id === id);
 function photosFor(place) {
   // 「タイ」が「タイムズスクエア」に当たるなどの誤りを防ぐため、語の区切りを見る
   const parts = place.split(/[\s・、,／/（）()]+/);
-  // 「インドネシア」に「インド」が当たらないよう、いちばん長く一致した名前を選ぶ
+  // 「インドネシア」に「インド」が当たらないよう、いちばん長く一致した名前を選ぶ。同じ長さなら、後ろに登録した地域名を優先する
   let best = null, size = 0;
-  for (const p of PLACES) for (const x of p.words) if (x.length > size && (parts.includes(x) || (x.length > 2 && place.includes(x)))) { best = p; size = x.length; }
+  for (const p of PLACES) for (const x of p.words) if (x.length >= size && (parts.includes(x) || (x.length > 2 && place.includes(x)))) { best = p; size = x.length; }
   return best?.ids ?? [];
 }
 function pic(place, n = 0) {
